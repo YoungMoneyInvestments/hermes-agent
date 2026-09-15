@@ -125,3 +125,32 @@ class TestSaveConfigValueTargetsUserConfig:
         # …and the value landed in the user config.
         result = yaml.safe_load((hermes_home / "config.yaml").read_text())
         assert result["wake_word"]["enabled"] is True
+
+
+class TestSshBackendSelectionWarning:
+    """`config set terminal.backend ssh` persists (setup order) but must never be silent."""
+
+    @pytest.fixture
+    def config_env(self, tmp_path, monkeypatch):
+        hermes_home = tmp_path / ".hermes"
+        hermes_home.mkdir()
+        config_path = hermes_home / "config.yaml"
+        config_path.write_text(yaml.dump({"model": {"default": "test-model", "provider": "openrouter"}}))
+        monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+        monkeypatch.setattr("cli._hermes_home", hermes_home)
+        return config_path
+
+    def test_warns_when_no_ssh_target_is_configured(self, config_env, capsys):
+        from cli import save_config_value
+        assert save_config_value("terminal.backend", "ssh") is True
+        out = capsys.readouterr().out
+        assert "ssh_host" in out and "NO terminal or file tools" in out
+
+    def test_silent_when_target_is_configured(self, config_env, capsys):
+        from cli import save_config_value
+        config_env.write_text(yaml.dump({
+            "model": {"default": "test-model", "provider": "openrouter"},
+            "terminal": {"ssh_host": "example.internal", "ssh_user": "cameron"},
+        }))
+        assert save_config_value("terminal.backend", "ssh") is True
+        assert "NO terminal or file tools" not in capsys.readouterr().out

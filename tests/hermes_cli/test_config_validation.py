@@ -141,3 +141,23 @@ class TestUnknownTopLevelKeys:
         assert any("base_url" in i.message for i in misplaced)
         assert any("api_key" in i.message for i in misplaced)
 
+
+
+class TestTerminalBackendValidation:
+    """terminal.backend: ssh needs a target — the shell-less-session outage (2026-09-15)."""
+
+    def test_ssh_without_host_or_user_warns(self):
+        issues = validate_config_structure({"terminal": {"backend": "ssh"}})
+        warned = [i for i in issues if i.severity == "warning" and "terminal.backend" in i.message]
+        assert warned, "ssh without ssh_host/ssh_user must be flagged"
+        assert "ssh_host" in warned[0].message
+        assert "hermes setup terminal" in warned[0].hint
+
+    def test_ssh_with_host_and_user_is_clean(self):
+        issues = validate_config_structure(
+            {"terminal": {"backend": "ssh", "ssh_host": "h.example", "ssh_user": "u"}})
+        assert not [i for i in issues if "terminal.backend" in i.message]
+
+    def test_local_backend_is_clean(self):
+        issues = validate_config_structure({"terminal": {"backend": "local"}})
+        assert not [i for i in issues if "terminal.backend" in i.message]

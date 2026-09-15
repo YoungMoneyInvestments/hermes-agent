@@ -1183,6 +1183,57 @@ def _validate_fallback_model(fb: Any, issues: List[ConfigIssue]) -> None:
                         suffix=" — fallback will be disabled")
 
 
+def ssh_terminal_backend_missing_target(terminal: Any) -> bool:
+    """True when ``terminal.backend`` is ``ssh`` with no usable host/user pair."""
+    if not isinstance(terminal, dict):
+        return False
+    if str(terminal.get("backend") or "").strip().lower() != "ssh":
+        return False
+    return not (str(terminal.get("ssh_host") or "").strip()
+                and str(terminal.get("ssh_user") or "").strip())
+
+
+def _validate_terminal_backend(config: Dict[str, Any], issues: List[ConfigIssue]) -> None:
+    """``terminal.backend: ssh`` without ssh_host/ssh_user leaves every new session shell-less.
+
+    Live 2026-09-15: that combination stripped terminal/file tools from every session created after
+    the write (the resolver raises "SSH environment requires ssh_host and ssh_user to be
+    configured" while building the tool). Advisory, not an error: selecting the backend before
+    filling in its target is a legitimate setup order.
+    """
+    if ssh_terminal_backend_missing_target(config.get("terminal")):
+        _issue(issues, "warning",
+               "terminal.backend is 'ssh' but terminal.ssh_host/terminal.ssh_user are unset — "
+               "new sessions will have no terminal or file tools",
+               "Set the SSH target with `hermes setup terminal`, or switch back to a working "
+               "backend: `hermes config set terminal.backend local`")
+
+
+def warn_ssh_terminal_backend_without_target(key: str, value: Any, config_path: Any = None) -> None:
+    """Say it out loud when ``config set terminal.backend ssh`` has no SSH target behind it.
+
+    The value is still persisted (setup order: pick the backend, then fill in the target) — but
+    selecting a backend whose requirements cannot be met is what silently took the shell tools away
+    from every new session on 2026-09-15, so it must never be a silent write.
+    """
+    if str(key or "").strip() != "terminal.backend" or str(value or "").strip().lower() != "ssh":
+        return
+    if config_path is None:
+        try:
+            from hermes_cli.config_home import get_hermes_home
+            config_path = get_hermes_home() / "config.yaml"
+        except Exception:
+            return
+    try:
+        raw = yaml.safe_load(Path(config_path).read_text()) or {}
+    except Exception:
+        return
+    if ssh_terminal_backend_missing_target(raw.get("terminal")):
+        print("⚠️  terminal.backend=ssh but terminal.ssh_host/terminal.ssh_user are unset — sessions "
+              "started from now on will have NO terminal or file tools until the target is set "
+              "(`hermes setup terminal`).")
+
+
 def _validate_web_backends(config: Dict[str, Any], issues: List[ConfigIssue]) -> None:
     """A stale web backend selection otherwise fails only at the first web_search/web_extract
     call with a generic "no registered provider" error; warn at startup instead."""
@@ -1246,6 +1297,7 @@ def validate_config_structure(config: Optional[Dict[str, Any]] = None) -> List["
                    f"Move '{key}' under the appropriate section")
 
     _validate_web_backends(config, issues)
+    _validate_terminal_backend(config, issues)
     return issues
 
 

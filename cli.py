@@ -2419,9 +2419,15 @@ def save_config_value(key_path: str, value: any) -> bool:
         except (OSError, NotImplementedError):
             pass
         # Same unpinned-cron notice as `hermes config set` for every model switch.
-        from hermes_cli.config import warn_unpinned_cron_jobs_after_model_config_change
+        from hermes_cli.config import (
+            warn_ssh_terminal_backend_without_target,
+            warn_unpinned_cron_jobs_after_model_config_change,
+        )
 
         warn_unpinned_cron_jobs_after_model_config_change(key_path, value)
+        # Never silent: terminal.backend=ssh with no target removed the terminal/file tools from
+        # every new session on 2026-09-15 (the write itself stays legal — setup order — but it warns).
+        warn_ssh_terminal_backend_without_target(key_path, value, config_path)
         return True
     except Exception as e:
         logger.error("Failed to save config: %s", e)

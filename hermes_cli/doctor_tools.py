@@ -165,12 +165,38 @@ def _check_docker_backend(terminal_env: str, running_in_container: bool, issues:
         check_warn("docker not found", "(optional)")
 
 
+def _config_terminal_section() -> dict:
+    """The ``terminal:`` section of config.yaml (best-effort: ``{}`` when unreadable).
+
+    config.yaml is authoritative — the ``TERMINAL_*`` env vars are only the runtime bridge derived
+    from it at startup. A check that reads the env alone reports "healthy" while the config selects
+    a backend that cannot build (2026-09-15: ``terminal.backend: ssh`` with no host/user stripped the
+    terminal/file tools from every session created after the write).
+    """
+    try:
+        from hermes_cli.config import load_config
+        section = (load_config() or {}).get("terminal")
+        return section if isinstance(section, dict) else {}
+    except Exception:
+        return {}
+
+
+def _effective_terminal_backend(env_backend: str) -> str:
+    """The backend *config.yaml* selects, falling back to the env bridge value."""
+    configured = _config_terminal_section().get("backend")
+    configured = str(configured).strip().lower() if configured else ""
+    return configured or env_backend
+
+
 def _check_ssh_backend(issues: list[str]) -> None:
-    ssh_host = os.getenv("TERMINAL_SSH_HOST")
+    cfg_terminal = _config_terminal_section()
+    ssh_host = os.getenv("TERMINAL_SSH_HOST") or str(cfg_terminal.get("ssh_host") or "")
     if not ssh_host:
         return _fail_and_issue("SSH host not configured", "(needed for the 'ssh' terminal backend)",
                                "run `hermes setup terminal` and enter the SSH host and user.", issues)
-    ssh_user, ssh_port, ssh_key = (os.getenv(f"TERMINAL_SSH_{k}") for k in ("USER", "PORT", "KEY"))
+    ssh_user, ssh_port, ssh_key = (
+        os.getenv(f"TERMINAL_SSH_{key}") or str(cfg_terminal.get(f"ssh_{key.lower()}") or "")
+        for key in ("USER", "PORT", "KEY"))
     cmd = ["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes"]
     if ssh_port:
         cmd += ["-p", ssh_port]
@@ -245,7 +271,10 @@ _BACKEND_CHECKS = {"ssh": _check_ssh_backend, "daytona": _check_daytona_backend,
 @doctor_check()
 def _check_terminal_backend(should_fix: bool, f: Finding) -> None:
     """Docker/SSH/Daytona/Vercel/plugin terminal backends, gated on TERMINAL_ENV."""
-    terminal_env = os.getenv("TERMINAL_ENV", "local")
+    # config.yaml (terminal.backend) is authoritative; TERMINAL_ENV is only the runtime bridge.
+    # Reading the env alone reported a healthy terminal while the config selected ssh with no
+    # ssh_host/ssh_user (2026-09-15: every new session lost its terminal/file tools).
+    terminal_env = _effective_terminal_backend(os.getenv("TERMINAL_ENV", "local"))
     try:
         from hermes_constants import is_container as _is_container
         running_in_container = _is_container()
