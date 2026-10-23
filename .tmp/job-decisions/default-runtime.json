@@ -1,0 +1,19 @@
+{
+  "authority": "hermes",
+  "commit": "14e107d743ff958439aac1db8bf9b353802a1d34",
+  "destination": "/Users/cameronbennion/.hermes/cron/jobs.json",
+  "rollback_target": "/Users/cameronbennion/Projects/worktrees/hermes/cami-draft-stdio/.tmp/job-decisions/default-selected-before.json",
+  "verification_evidence": {
+    "identity": "14e107d743ff958439aac1db8bf9b353802a1d34",
+    "command": "read-only job probes: paused historical landing missions; active halted Sep29 lander; recurring one-shot Arena; missing SSF sampler; selected jobs unclaimed",
+    "result": "PASS",
+    "verified_at": "2026-10-13T05:07:31.803581+00:00"
+  },
+  "selected_ids": [
+    "161d76d54f3f",
+    "33ec61d0db7b",
+    "90c6a1efb3c7",
+    "c6454f4a77a3"
+  ],
+  "expected_jobs_sha256": "9d6a30be32c8e27af4afeec936378c39def94b3020e87e6a070a8138e3ba7fd6"
+}
