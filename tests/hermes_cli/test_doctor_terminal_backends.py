@@ -22,3 +22,13 @@ def test_docker_backend_ready_when_only_podman_resolves(monkeypatch, capsys, iss
     assert "Podman (reachable)" in out
     assert not issues
     assert probed == [["/usr/bin/podman", "version"]]
+
+
+def test_ssh_backend_without_user_is_a_failure(monkeypatch, capsys, issues):
+    """The runtime refuses ssh without a user, so doctor must not pass it on a working ``ssh host``."""
+    monkeypatch.setenv("TERMINAL_SSH_HOST", "h.example")
+    monkeypatch.delenv("TERMINAL_SSH_USER", raising=False)
+    monkeypatch.setattr(doctor_tools, "_run_ok", lambda cmd, timeout, **kw: True)
+    doctor_tools._check_ssh_backend(issues)
+    assert "SSH user not configured" in _joined(capsys)
+    assert issues and "hermes setup terminal" in issues[0]

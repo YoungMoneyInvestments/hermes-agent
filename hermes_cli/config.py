@@ -1183,6 +1183,34 @@ def _validate_web_backends(config: Dict[str, Any], issues: List[ConfigIssue]) ->
                    "Run 'hermes tools' and pick a different Web Search & Extract provider")
 
 
+def missing_ssh_target_keys(terminal_cfg: Any) -> List[str]:
+    """``terminal.ssh_*`` keys an ``ssh`` backend still needs; empty for any other backend.
+
+    A key absent from config.yaml falls back to ``TERMINAL_SSH_*`` (``hermes setup terminal`` saves
+    the target in ``.env``); a key present there wins even when blank, as in the runtime bridge."""
+    if not isinstance(terminal_cfg, dict) or str(terminal_cfg.get("backend") or "").strip().lower() != "ssh":
+        return []
+    return [
+        f"terminal.{key}" for key in ("ssh_host", "ssh_user")
+        if not str((terminal_cfg[key] if key in terminal_cfg
+                    else get_env_value(TERMINAL_CONFIG_ENV_MAP[key])) or "").strip()]
+
+
+def _ssh_target_warning(missing: List[str]) -> str:
+    return (f"terminal.backend is 'ssh' but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
+            "not set — new sessions will have no terminal or file tools")
+
+
+_SSH_TARGET_HINT = ("Run 'hermes setup terminal' to enter the SSH host and user, or switch back with "
+                    "'hermes config set terminal.backend local'")
+
+
+def _validate_terminal_backend(config: Dict[str, Any], issues: List[ConfigIssue]) -> None:
+    missing = missing_ssh_target_keys(config.get("terminal"))
+    if missing:
+        _issue(issues, "warning", _ssh_target_warning(missing), _SSH_TARGET_HINT)
+
+
 def _container_slots() -> Dict[str, str]:
     """Dotted key -> ``"list"``/``"mapping"`` for every slot the schema fixes to a container:
     ``DEFAULT_CONFIG`` (sections included) plus the known-container table for roots it omits."""
@@ -1264,6 +1292,7 @@ def validate_config_structure(config: Optional[Dict[str, Any]] = None) -> List["
                    f"Move '{key}' under the appropriate section")
 
     _validate_web_backends(config, issues)
+    _validate_terminal_backend(config, issues)
     _validate_quoted_containers(config, issues)
     return issues
 
@@ -3737,6 +3766,9 @@ def set_config_value(key: str, value: str, force: bool = False):
     print(f"✓ Set {key} = {_display_value} in {config_path}")
     if _route_notice:
         print(_route_notice)
+    # Picking the backend before its target is a legitimate order, so the value is kept.
+    if key == "terminal.backend" and (missing := missing_ssh_target_keys(user_config.get("terminal"))):
+        print(color(f"⚠ {_ssh_target_warning(missing)}.\n  {_SSH_TARGET_HINT}.", Colors.YELLOW))
 
     # Post-write unknown-key notice (#34067): value IS saved, but tell the user the runtime may never read
     # it and suggest the likely-intended path.
