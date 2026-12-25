@@ -21,13 +21,14 @@ def _info_lines(*lines: str) -> None:
         _print_info(f"    {line}")
 
 
-def _ensure_browser_use_cli(*, verbose_hints: bool = False) -> None:
+def _ensure_browser_use_cli(*, verbose_hints: bool = False) -> bool:
     """Confirm the Browser Use CLI engine is runnable. It is browser-harness, a core dependency of
     Hermes's own venv, so there is nothing to download; a miss means the venv needs a re-sync.
     Primary driver engine for EVERY browser backend except Camofox (Firefox-based, no CDP surface)."""
     from tools.browser_use_cli import _find_cli
 
-    if _find_cli() is not None:
+    ready = _find_cli() is not None
+    if ready:
         _print_success("    Browser Use CLI ready (browser-harness, bundled with Hermes)")
     else:
         _print_warning("    browser-harness is missing from Hermes's Python environment")
@@ -35,11 +36,12 @@ def _ensure_browser_use_cli(*, verbose_hints: bool = False) -> None:
     if verbose_hints:
         _info_lines("Local Chrome needs remote debugging: chrome://inspect/#remote-debugging",
                     "Cloud browsers: set BROWSER_USE_API_KEY")
+    return ready
 
 
-def _post_setup_lightpanda() -> None:
+def _post_setup_lightpanda() -> bool:
     # Browser Use mode spawns ``lightpanda serve``; built-in tools go through agent-browser. No Chromium needed.
-    _ensure_browser_use_cli()
+    cli_ready = _ensure_browser_use_cli()
     from tools.browser_lightpanda import LIGHTPANDA_INSTALL_HINT, find_lightpanda_binary
 
     lightpanda_bin = find_lightpanda_binary()
@@ -50,19 +52,20 @@ def _post_setup_lightpanda() -> None:
         _print_info(f"    {LIGHTPANDA_INSTALL_HINT}")
         if os.name == "nt":
             _print_info("    Lightpanda has no native Windows build; run Hermes under WSL2.")
+    return cli_ready and bool(lightpanda_bin)
 
 
-def _post_setup_agent_browser(post_setup_key: str) -> None:
+def _post_setup_agent_browser(post_setup_key: str) -> bool:
     """PM owns the driver and Chromium; Termux and Docker own their native payloads."""
     # Every non-Camofox backend drives through the Browser Use CLI — install it here too.
-    _ensure_browser_use_cli()
+    cli_ready = _ensure_browser_use_cli()
     try:
         from tools.browser_tool_install import (
             _browser_install_hint, _chromium_installed, _running_in_docker, _find_agent_browser)
         from hermes_constants import is_termux
     except Exception as exc:  # pragma: no cover — defensive
         _print_warning(f"    Could not check Chromium status: {exc}")
-        return
+        return False
 
     termux = is_termux()
     docker = _running_in_docker()
@@ -71,12 +74,13 @@ def _post_setup_agent_browser(post_setup_key: str) -> None:
             _find_agent_browser(validate=False)
         except FileNotFoundError:
             _print_warning(f"    agent-browser is missing. Install it explicitly: {_browser_install_hint()}")
-            return
+            return False
         if docker and post_setup_key == "agent_browser" and not _chromium_installed():
             _print_warning("    Chromium is missing but you're running in Docker.")
             _info_lines("Pull the latest image to get the bundled Chromium:",
                         "  docker pull ghcr.io/nousresearch/hermes-agent:latest")
-        return
+            return False
+        return cli_ready
 
     try:
         import pm
@@ -85,7 +89,7 @@ def _post_setup_agent_browser(post_setup_key: str) -> None:
     except Exception as exc:
         _print_warning(f"    agent-browser install failed: {exc}")
         _info_lines("Retry with: hermes tools post-setup " + post_setup_key)
-        return
+        return False
     _print_success("    Managed agent-browser and Chromium are ready")
 
     # OS libraries are host-owned. Never download another package manager to install them.
@@ -97,18 +101,20 @@ def _post_setup_agent_browser(post_setup_key: str) -> None:
         else:
             _info_lines("System dependency installation guide:",
                         "  https://playwright.dev/python/docs/browsers#install-system-dependencies")
+    return cli_ready
 
 
-def _post_setup_camofox() -> None:
+def _post_setup_camofox() -> bool:
     from tools.browser_camofox import check_camofox_available
 
     _info_lines("Camofox is an externally managed server; Hermes does not install or start it.")
     if check_camofox_available():
         _print_success("    Configured Camofox server is reachable")
-        return
+        return True
     _print_warning("    Camofox server is not reachable. Start your server and check CAMOFOX_URL.")
     _info_lines("Server setup: https://github.com/jo-inc/camofox-browser",
                 "Docker: docker run -p 9377:9377 -e CAMOFOX_PORT=9377 jo-inc/camofox-browser")
+    return False
 
 
 # The hook key is the UI provider identifier; extra names belong to pyproject.toml.
@@ -137,7 +143,7 @@ _PYTHON_POST_SETUP_HOOKS: dict = {
                 "Pair with an extract provider if you also need web_extract."))}
 
 
-def _post_setup_python(spec: dict) -> None:
+def _post_setup_python(spec: dict) -> bool:
     """Enable one Python provider through the application dependency transaction."""
     import pm
 
@@ -148,12 +154,13 @@ def _post_setup_python(spec: dict) -> None:
     except (pm.InstallError, OSError, ValueError) as exc:
         _print_warning(f"    {label} install failed: {exc}")
         _info_lines("Retry with: hermes tools")
-        return
+        return False
     _print_success(f"    {label} dependencies ready. Restart Hermes to use them.")
     _info_lines(*spec["on_install"], *spec["always"])
+    return True
 
 
-def _post_setup_spotify() -> None:
+def _post_setup_spotify() -> bool:
     # Full `hermes auth spotify` flow: no client_id yet → interactive wizard (persists to ~/.hermes/.env)
     # then PKCE; existing app → OAuth only.
     from types import SimpleNamespace
@@ -162,22 +169,23 @@ def _post_setup_spotify() -> None:
     except Exception as exc:
         _print_warning(f"    Could not load Spotify auth: {exc}")
         _info_lines("Run manually: hermes auth spotify")
-        return
+        return False
     _print_info("    Starting Spotify login...")
     try:
         login_spotify_command(SimpleNamespace(
             client_id=None, redirect_uri=None, scope=None, no_browser=False, timeout=None))
         _print_success("    Spotify authenticated")
+        return True
     except SystemExit as exc:
-        # User aborted the wizard or OAuth failed — don't fail the toolset enable.
         _print_warning(f"    Spotify login did not complete: {exc}")
         _info_lines("Run later: hermes auth spotify")
     except Exception as exc:
         _print_warning(f"    Spotify login failed: {exc}")
         _info_lines("Run manually: hermes auth spotify")
+    return False
 
 
-def _post_setup_langfuse() -> None:
+def _post_setup_langfuse() -> bool:
     import pm
 
     # The bundled plugin has no dependency member; its SDK is an application extra.
@@ -187,18 +195,19 @@ def _post_setup_langfuse() -> None:
     except (pm.InstallError, OSError, ValueError) as exc:
         _print_warning(f"    langfuse SDK install failed: {exc}")
         _info_lines("Retry with: hermes tools")
-        return
+        return False
     try:
         from hermes_cli.plugins_cmd import cmd_enable
         cmd_enable("observability/langfuse")
     except (Exception, SystemExit) as exc:
         _print_warning(f"    Could not enable plugin automatically: {exc}")
         _info_lines("Run manually: hermes plugins enable observability/langfuse")
-        return
+        return False
     _info_lines("Restart Hermes for tracing to take effect.", "Verify: hermes plugins list")
+    return True
 
 
-def _post_setup_xai_grok() -> None:
+def _post_setup_xai_grok() -> bool:
     """Shared xAI credential bootstrap for any picker row that talks to xAI (TTS, STT, Video Gen, x_search
     …). Accepts a SuperGrok-tier OAuth token (preferred — billed to the existing subscription) or a raw
     XAI_API_KEY; the rows declare empty env_vars so the auth UX lives here."""
@@ -209,10 +218,10 @@ def _post_setup_xai_grok() -> None:
         oauth_logged_in = False
     if oauth_logged_in:
         _print_success("    xAI will use your xAI Grok OAuth (SuperGrok / Premium+) credentials")
-        return
+        return True
     if get_env_value("XAI_API_KEY"):
         _print_success("    xAI will use your existing XAI_API_KEY")
-        return
+        return True
 
     _print_info("    xAI needs credentials. Choose one:")
     try:
@@ -222,7 +231,7 @@ def _post_setup_xai_grok() -> None:
     except Exception as exc:
         _print_warning(f"    Could not load setup helpers: {exc}")
         _info_lines("Run later: hermes auth add xai-oauth   (or set XAI_API_KEY)")
-        return
+        return False
 
     idx = prompt_choice(
         "    How do you want xAI to authenticate?", default=0,
@@ -232,17 +241,19 @@ def _post_setup_xai_grok() -> None:
     if idx == 0:
         if _run_xai_oauth_login_from_setup():
             _print_success("    Logged in — xAI will use these OAuth credentials")
-        else:
-            _print_warning("    xAI Grok OAuth login did not complete. Run later: hermes auth add xai-oauth")
-    elif idx == 1:
+            return True
+        _print_warning("    xAI Grok OAuth login did not complete. Run later: hermes auth add xai-oauth")
+        return False
+    if idx == 1:
         api_key = _setup_prompt("    xAI API key", password=True)
         if api_key:
             save_env_value("XAI_API_KEY", api_key)
             _print_success("    XAI_API_KEY saved")
-        else:
-            _print_warning("    No API key provided. Run later: hermes auth add xai-oauth")
-    else:
-        _print_info("    xAI will remain inactive until credentials are configured.")
+            return True
+        _print_warning("    No API key provided. Run later: hermes auth add xai-oauth")
+        return False
+    _print_info("    xAI will remain inactive until credentials are configured.")
+    return True  # skipping is the user's choice, not a failure
 
 
 def _codex_credentials_present() -> bool:
@@ -254,13 +265,13 @@ def _codex_credentials_present() -> bool:
         return False
 
 
-def _post_setup_openai_codex() -> None:
+def _post_setup_openai_codex() -> bool:
     """Shared Codex/ChatGPT OAuth bootstrap for any picker row that talks to Codex without an API key
     (image gen today). The rows declare empty env_vars so the sign-in UX lives here. Saves tokens only —
     never rewrites ``model.provider``: the user picked an image backend, not a chat model (#102144)."""
     if _codex_credentials_present():
         _print_success("    Image generation will use your existing Codex/ChatGPT OAuth credentials")
-        return
+        return True
 
     relogin = "hermes auth add openai-codex"
     _print_info("    OpenAI (Codex auth) needs credentials.")
@@ -270,27 +281,28 @@ def _post_setup_openai_codex() -> None:
     except Exception as exc:
         _print_warning(f"    Could not load setup helpers: {exc}")
         _info_lines(f"Run later: {relogin}")
-        return
+        return False
 
     if is_noninteractive():
         # Dashboard/Desktop spawn this hook with stdin=DEVNULL: nobody can finish a device-code
         # login here, and the panel already shows the needs_auth pill.
         _info_lines(f"No terminal to sign in from. Run: {relogin}")
-        return
+        return False
     idx = prompt_choice(
         "    How do you want to sign in?", default=0,
         choices=["Sign in with ChatGPT/Codex OAuth — browser login",
                  f"Skip — configure later via `{relogin}`"])
     if idx != 0:
         _print_info("    Codex image generation will remain inactive until you sign in.")
-        return
+        return True  # skipping is the user's choice, not a failure
     try:
         creds = _codex_device_code_login()
         _save_codex_tokens(creds["tokens"], creds.get("last_refresh"), set_active=False)
     except (Exception, KeyboardInterrupt) as exc:
         _print_warning(f"    Codex sign-in did not complete: {exc}. Run later: {relogin}")
-        return
+        return False
     _print_success("    Logged in — image generation will use these Codex OAuth credentials")
+    return True
 
 
 def _xai_credentials_ready() -> bool:
@@ -306,7 +318,8 @@ _POST_SETUP_AUTH_READY: dict = {
 }
 
 
-# post_setup key -> hook. Unknown keys are a silent no-op (callers validate against valid_post_setup_keys()).
+# post_setup key -> hook, which returns False when setup did not finish (None = no result reported).
+# Unknown keys are a silent no-op (callers validate against valid_post_setup_keys()).
 _POST_SETUP_HOOKS: dict = {
     "lightpanda": _post_setup_lightpanda,
     "agent_browser": lambda: _post_setup_agent_browser("agent_browser"),
@@ -322,9 +335,9 @@ _POST_SETUP_HOOKS: dict = {
 }
 
 
-def _run_post_setup(post_setup_key: str):
-    """Run post-setup hooks for tools that need extra installation steps."""
-    _POST_SETUP_HOOKS.get(post_setup_key, lambda: None)()
+def _run_post_setup(post_setup_key: str) -> bool | None:
+    """Run the post-setup hook for a tool that needs extra installation steps; return its result."""
+    return _POST_SETUP_HOOKS.get(post_setup_key, lambda: None)()
 
 
 def valid_post_setup_keys() -> Set[str]:
@@ -349,7 +362,8 @@ def valid_post_setup_keys() -> Set[str]:
 
 def run_post_setup_command(args) -> int:
     """``hermes tools post-setup <key>`` — non-interactive runner the dashboard spawns so the GUI can drive
-    backend setup without re-implementing install logic. Exit code: 0 ok, 2 unknown key."""
+    backend setup without re-implementing install logic. Exit code: 0 ok, 1 setup did not
+    finish, 2 unknown key."""
     key = getattr(args, "post_setup_key", None)
     if not key:
         _print_error("Usage: hermes tools post-setup <key>")
@@ -360,9 +374,12 @@ def run_post_setup_command(args) -> int:
         return 2
     _print_info(f"Running post-setup hook: {key}")
     try:
-        _run_post_setup(key)
+        result = _run_post_setup(key)
     except Exception as exc:  # pragma: no cover — defensive
         _print_error(f"Post-setup failed: {exc}")
+        return 1
+    if result is False:  # the hook already printed the reason and the remedy
+        _print_error(f"Post-setup '{key}' did not finish")
         return 1
     _print_success(f"Post-setup '{key}' complete")
     return 0

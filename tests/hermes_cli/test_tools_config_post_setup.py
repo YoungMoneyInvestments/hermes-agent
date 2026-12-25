@@ -4,12 +4,13 @@ import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import pm
 import pytest
 
+from hermes_cli import tools_config_post_setup as post_setup
 from hermes_cli.tools_config_post_setup import _run_post_setup
 
 
@@ -165,3 +166,42 @@ def test_langfuse_setup_uses_plugin_admission_and_preserves_config_on_refusal(
         plugin_config = read_raw_config()["plugins"]
         assert set(plugin_config["enabled"]) == {"other", "observability/langfuse"}
         assert plugin_config["disabled"] == []
+
+
+@pytest.mark.parametrize("result,exit_code", [(False, 1), (True, 0), (None, 0)])
+def test_command_exit_code_follows_the_hook_result(monkeypatch, capsys, result, exit_code):
+    """The dashboard reads only the exit code. ``None`` is a hook that reports no result."""
+    monkeypatch.setitem(post_setup._POST_SETUP_HOOKS, "ddgs", lambda: result)
+    assert post_setup.run_post_setup_command(SimpleNamespace(post_setup_key="ddgs")) == exit_code
+    assert ("complete" in capsys.readouterr().out) is (exit_code == 0)
+
+
+@pytest.mark.parametrize("key", sorted(post_setup._POST_SETUP_HOOKS))
+def test_every_shipped_hook_reports_its_failure(monkeypatch, capsys, key):
+    def refuse(*args, **kwargs):
+        raise pm.InstallError("venv", "refused")
+
+    def abort(*args, **kwargs):
+        raise SystemExit("aborted")
+
+    for name in ("HERMES_CUA_DRIVER_CMD", "XAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    for target, stub in {
+        "pm.ensure": refuse,
+        "pm.sync_venv": refuse,
+        "tools.browser_use_cli._find_cli": lambda: None,
+        "tools.browser_lightpanda.find_lightpanda_binary": lambda: None,
+        "tools.browser_camofox.check_camofox_available": lambda: False,
+        "hermes_cli.auth.login_spotify_command": abort,
+        "hermes_cli.auth.get_xai_oauth_auth_status": lambda: {},
+        "hermes_cli.auth.get_codex_auth_status": lambda: {},
+        "hermes_cli.setup.is_noninteractive": lambda: True,
+        "hermes_cli.setup.prompt_choice": lambda *a, **k: 0,
+        "hermes_cli.setup_tts._run_xai_oauth_login_from_setup": lambda: False,
+        # Every key is runnable here, including rows hidden on this platform.
+        "hermes_cli.tools_config_post_setup.valid_post_setup_keys": lambda: {key},
+    }.items():
+        monkeypatch.setattr(target, stub)
+
+    assert post_setup.run_post_setup_command(SimpleNamespace(post_setup_key=key)) == 1
+    assert f"'{key}' complete" not in capsys.readouterr().out
