@@ -193,3 +193,48 @@ class TestQuotedContainerValues:
             "plugins": {"enabled": ["a"]},
         })
         assert not [i for i in issues if "quoted string" in i.message]
+
+
+class TestSshBackendWithoutTarget:
+    """``terminal.backend: ssh`` with no host or user cannot build a terminal, so every new session
+    loses its terminal and file tools. The target may live in config.yaml or in ``.env``, which is
+    where ``hermes setup terminal`` saves it."""
+
+    @pytest.fixture(autouse=True)
+    def _no_ssh_env(self, monkeypatch):
+        monkeypatch.delenv("TERMINAL_SSH_HOST", raising=False)
+        monkeypatch.delenv("TERMINAL_SSH_USER", raising=False)
+
+    @staticmethod
+    def _flagged(terminal):
+        return [i for i in validate_config_structure({"terminal": terminal}) if "terminal.backend" in i.message]
+
+    @pytest.mark.parametrize("target,missing", [
+        ({}, ["ssh_host", "ssh_user"]),
+        ({"ssh_host": "h.example"}, ["ssh_user"]),
+        ({"ssh_user": "u"}, ["ssh_host"]),
+    ])
+    def test_missing_target_is_flagged_by_name(self, target, missing):
+        (issue,) = self._flagged({"backend": "ssh", **target})
+        assert [k for k in ("ssh_host", "ssh_user") if f"terminal.{k}" in issue.message] == missing
+
+    def test_target_from_config_or_env_is_clean(self, monkeypatch):
+        assert not self._flagged({"backend": "ssh", "ssh_host": "h.example", "ssh_user": "u"})
+        assert not self._flagged({"backend": "local"})
+        monkeypatch.setenv("TERMINAL_SSH_HOST", "h.example")
+        monkeypatch.setenv("TERMINAL_SSH_USER", "u")
+        assert not self._flagged({"backend": "ssh"})
+        # An explicit blank in config.yaml overrides the env value at runtime.
+        assert self._flagged({"backend": "ssh", "ssh_host": ""})
+
+    def test_config_set_warns_but_still_writes(self, capsys):
+        from hermes_cli.config import read_raw_config, set_config_value
+
+        set_config_value("terminal.backend", "ssh")
+        assert "terminal.ssh_host" in capsys.readouterr().out
+        assert read_raw_config()["terminal"]["backend"] == "ssh"
+        set_config_value("terminal.ssh_host", "h.example")
+        set_config_value("terminal.ssh_user", "u")
+        capsys.readouterr()
+        set_config_value("terminal.backend", "ssh")
+        assert "terminal.ssh_" not in capsys.readouterr().out

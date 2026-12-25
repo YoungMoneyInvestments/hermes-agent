@@ -231,12 +231,15 @@ def _check_ssh_backend(issues: list[str]) -> None:
         return _fail_and_issue("SSH host not configured", "(needed for the 'ssh' terminal backend)",
                                "run `hermes setup terminal` and enter the SSH host and user.", issues)
     ssh_user, ssh_port, ssh_key = (os.getenv(f"TERMINAL_SSH_{k}") for k in ("USER", "PORT", "KEY"))
+    if not ssh_user:  # the backend refuses to build without one, even where a bare `ssh host` works
+        return _fail_and_issue("SSH user not configured", "(needed for the 'ssh' terminal backend)",
+                               "run `hermes setup terminal` and enter the SSH host and user.", issues)
     cmd = ["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes"]
     if ssh_port:
         cmd += ["-p", ssh_port]
     if ssh_key:
         cmd += ["-i", os.path.expanduser(ssh_key)]
-    cmd += [f"{ssh_user}@{ssh_host}" if ssh_user else ssh_host, "echo ok"]
+    cmd += [f"{ssh_user}@{ssh_host}", "echo ok"]
     _require(_run_ok(cmd, timeout=15, text=True, encoding='utf-8', errors='replace'),
              f"SSH connection to {ssh_host}", (f"SSH connection to {ssh_host}", ""), f"Check SSH configuration for {ssh_host}", issues)
 
@@ -305,6 +308,7 @@ _BACKEND_CHECKS = {"ssh": _check_ssh_backend, "daytona": _check_daytona_backend,
 @doctor_check()
 def _check_terminal_backend(should_fix: bool, f: Finding) -> None:
     """Docker/SSH/Daytona/Vercel/plugin terminal backends, gated on TERMINAL_ENV."""
+    # Importing ``doctor`` loads .env and bridges config.yaml's terminal.* over it, so this is the effective backend.
     terminal_env = os.getenv("TERMINAL_ENV", "local")
     try:
         from hermes_constants import is_container as _is_container
