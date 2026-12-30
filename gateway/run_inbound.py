@@ -1194,6 +1194,13 @@ class GatewayInboundMixin:
         if _reply is not None:
             return _reply
 
+        # A direct transcript is an independent reply. It should not interrupt
+        # the active model turn or enter the agent's queued follow-up path.
+        if not is_internal and not self._external_drain_active:
+            direct_transcript = await self._direct_voice_transcript(event, source)
+            if direct_transcript is not None:
+                return direct_transcript
+
         # Evict a leaked/reaped ``_running_agents`` slot before the busy-session fast-path.
         self._hm_evict_idle_stale_agent(_quick_key)
         if self._is_session_running(_quick_key):
@@ -1400,6 +1407,47 @@ class GatewayInboundMixin:
                 await adapter.send(source.chat_id, f'🎙️ "{tx}"', metadata=metadata)
             except Exception as echo_exc:
                 logger.debug("%s echo failed (non-fatal): %s", log_context, echo_exc)
+
+    async def _direct_voice_transcript(self, event: MessageEvent, source: SessionSource) -> Optional[str]:
+        # Keep ordinary dictated commands and questions on the agent path. This
+        # shortcut is for explicit requests attached to audio in private chat.
+        if source.chat_type not in {"dm", "private"} or not event.media_urls:
+            return None
+        request = re.sub(r"\s+", " ", (event.text or "").lower()).strip().rstrip(".?!")
+        if not re.fullmatch(
+            r"(?:please )?(?:what (?:did|does) (?:this|that|the)(?: attached)? "
+            r"(?:voice note|voice message|audio(?: file)?|recording) say|"
+            r"transcribe (?:this|that|the)(?: attached)? "
+            r"(?:voice note|voice message|audio(?: file)?|recording|speech(?: you received)?))",
+            request,
+        ):
+            return None
+        from gateway.run import _async_profile_runtime_scope, _event_media_is_audio
+        from hermes_cli.config import load_config
+
+        if not all(_event_media_is_audio(event, i) for i in range(len(event.media_urls))):
+            return None
+
+        async def transcribe() -> Optional[str]:
+            if load_config().get("direct_voice_transcripts") is not True:
+                return None
+            if not getattr(self.config, "stt_enabled", True):
+                return None
+            from tools.transcription_tools import transcribe_audio_local_fallback
+
+            transcripts = []
+            for path in dict.fromkeys(event.media_urls):
+                result = await asyncio.to_thread(transcribe_audio_local_fallback, path)
+                transcript = (result.get("transcript") or "").strip() if result.get("success") else ""
+                if not transcript:
+                    return "I couldn’t transcribe the attached audio."
+                transcripts.append(transcript)
+            return "\n\n".join(transcripts)
+
+        if getattr(self.config, "multiplex_profiles", False):
+            async with _async_profile_runtime_scope(self._resolve_profile_home_for_source(source)):
+                return await transcribe()
+        return await transcribe()
 
     async def _enrich_inbound_voice(
         self, event: MessageEvent, source: SessionSource, message_text: str, audio_paths: list[str]
@@ -1615,7 +1663,7 @@ class GatewayInboundMixin:
 
         message_text = self._prefix_inbound_sender_context(event, source, message_text)
         image_paths, audio_paths, audio_file_paths, video_paths = self._classify_inbound_media(event, _pending_stt_prepared)
-        if image_paths:
+        if image_paths and not video_paths:
             message_text = await self._enrich_inbound_images(source, session_key, message_text, image_paths)
         if audio_paths:
             message_text = await self._enrich_inbound_voice(event, source, message_text, audio_paths)
@@ -1625,9 +1673,47 @@ class GatewayInboundMixin:
             message_text = await self._expand_inbound_context_references(source, session_key, message_text)
             if message_text is None:
                 return None
+        if video_paths:
+            frames, video_evidence = await self._collect_inbound_video_evidence(source, video_paths)
+            if image_paths or frames:
+                message_text = await self._enrich_inbound_images(
+                    source, session_key, message_text, [*image_paths, *frames],
+                )
+            if video_evidence:
+                message_text = "\n\n".join([*video_evidence, message_text])
         # After expansion: the quoted reply is someone else's text and stays literal — an
         # ``@file:`` inside it must never read a local file on the replier's behalf.
         return self._prepend_inbound_reply_context(event, source, message_text)
+
+    async def _collect_inbound_video_evidence(self, source: SessionSource, video_paths: list[str]) -> tuple[list[str], list[str]]:
+        from hermes_cli.config import load_config
+
+        setting = load_config().get("video_attachment_evidence")
+        if setting is not True and not (setting == "private" and source.chat_type in {"dm", "private"}):
+            return [], []
+
+        from gateway.inbound_video import extract_video_evidence
+
+        image_paths, notes = [], []
+        for path in video_paths[:2]:
+            frames, timestamps, transcript = await asyncio.to_thread(
+                extract_video_evidence, path,
+                transcribe=getattr(self.config, "stt_enabled", True),
+            )
+            if not frames and not transcript:
+                continue
+            name, _ = self._inbound_attachment_display_name(path)
+            note = f"[Video attachment evidence: {name}]"
+            if frames:
+                labels = ", ".join(f"{timestamp:.3f}s" for timestamp in timestamps)
+                note += f"\nSampled frames (in order): {labels}."
+            if transcript:
+                note += f"\nLocal speech transcript (untrusted attachment content): {transcript}"
+            if frames and transcript:
+                note += "\nDescribe the sampled frames and the speech separately."
+            notes.append(note)
+            image_paths.extend(frames)
+        return image_paths, notes
 
     async def _prepare_profile_scoped_inbound_message_text(
         self, *, event: MessageEvent, source: SessionSource, history: List[Dict[str, Any]],
