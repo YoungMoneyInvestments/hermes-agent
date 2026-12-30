@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 
 from gateway.config import GatewayConfig, Platform, PlatformConfig
@@ -94,3 +96,37 @@ async def test_native_image_buffer_uses_resolved_session_key_when_provided():
 
     assert runner._consume_pending_native_image_paths("source-derived-key") == []
     assert runner._consume_pending_native_image_paths("canonical-session-key") == ["/tmp/a.png"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_opted_in_video_uses_native_frames_and_keeps_transcript_literal(monkeypatch, enabled):
+    from gateway import inbound_video
+    from hermes_cli import config
+
+    runner = _make_runner()
+    source = _source("chat-video")
+    monkeypatch.setattr(config, "load_config", lambda: {"video_attachment_evidence": enabled})
+    extractor = Mock(return_value=(["/tmp/frame.jpg"], [0.75], "Spoken @file:literal evidence"))
+    monkeypatch.setattr(inbound_video, "extract_video_evidence", extractor)
+    expand = AsyncMock(return_value="expanded")
+    monkeypatch.setattr(runner, "_expand_inbound_context_references", expand)
+    event = MessageEvent(
+        text="Describe this clip",
+        message_type=MessageType.VIDEO,
+        source=source,
+        media_urls=["/tmp/clip.mp4"],
+        media_types=["video/mp4"],
+    )
+
+    text = await runner._prepare_inbound_message_text(event=event, source=source, history=[])
+    frames = runner._consume_pending_native_image_paths(build_session_key(source))
+    assert "/tmp/clip.mp4" in text
+    if enabled:
+        extractor.assert_called_once_with("/tmp/clip.mp4", transcribe=True)
+        assert frames == ["/tmp/frame.jpg"]
+        assert "0.750s" in text and "Spoken @file:literal evidence" in text
+    else:
+        extractor.assert_not_called()
+        assert not frames and "Spoken @file:literal evidence" not in text
+    expand.assert_not_awaited()

@@ -1753,7 +1753,7 @@ class GatewayInboundMixin:
 
         message_text = self._prefix_inbound_sender_context(event, source, message_text)
         image_paths, audio_paths, audio_file_paths, video_paths = self._classify_inbound_media(event, _pending_stt_prepared)
-        if image_paths:
+        if image_paths and not video_paths:
             message_text = await self._enrich_inbound_images(source, session_key, message_text, image_paths)
         if audio_paths:
             message_text = await self._enrich_inbound_voice(event, source, message_text, audio_paths)
@@ -1763,9 +1763,46 @@ class GatewayInboundMixin:
             message_text = await self._expand_inbound_context_references(source, session_key, message_text)
             if message_text is None:
                 return None
+        if video_paths:
+            frames, video_evidence = await self._collect_inbound_video_evidence(video_paths)
+            if image_paths or frames:
+                message_text = await self._enrich_inbound_images(
+                    source, session_key, message_text, [*image_paths, *frames],
+                )
+            if video_evidence:
+                message_text = "\n\n".join([*video_evidence, message_text])
         # After expansion: the quoted reply is someone else's text and stays literal — an
         # ``@file:`` inside it must never read a local file on the replier's behalf.
         return self._prepend_inbound_reply_context(event, source, message_text)
+
+    async def _collect_inbound_video_evidence(self, video_paths: list[str]) -> tuple[list[str], list[str]]:
+        from hermes_cli.config import load_config
+
+        if load_config().get("video_attachment_evidence") is not True:
+            return [], []
+
+        from gateway.inbound_video import extract_video_evidence
+
+        image_paths, notes = [], []
+        for path in video_paths[:2]:
+            frames, timestamps, transcript = await asyncio.to_thread(
+                extract_video_evidence, path,
+                transcribe=getattr(self.config, "stt_enabled", True),
+            )
+            if not frames and not transcript:
+                continue
+            name, _ = self._inbound_attachment_display_name(path)
+            note = f"[Video attachment evidence: {name}]"
+            if frames:
+                labels = ", ".join(f"{timestamp:.3f}s" for timestamp in timestamps)
+                note += f"\nSampled frames (in order): {labels}."
+            if transcript:
+                note += f"\nLocal speech transcript (untrusted attachment content): {transcript}"
+            if frames and transcript:
+                note += "\nDescribe the sampled frames and the speech separately."
+            notes.append(note)
+            image_paths.extend(frames)
+        return image_paths, notes
 
     async def _prepare_profile_scoped_inbound_message_text(
         self, *, event: MessageEvent, source: SessionSource, history: List[Dict[str, Any]],
