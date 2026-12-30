@@ -1344,6 +1344,13 @@ class GatewayInboundMixin:
         if _reply is not None:
             return _reply
 
+        # A direct transcript is an independent reply. It should not interrupt
+        # the active model turn or enter the agent's queued follow-up path.
+        if not is_internal and not self._external_drain_active:
+            direct_transcript = await self._direct_voice_transcript(event, source)
+            if direct_transcript is not None:
+                return direct_transcript
+
         # Evict a leaked/reaped ``_running_agents`` slot before the busy-session fast-path.
         self._hm_evict_idle_stale_agent(_quick_key)
         if self._is_session_running(_quick_key):
@@ -1393,10 +1400,6 @@ class GatewayInboundMixin:
 
         try:
             try:
-                if not is_internal:
-                    direct_transcript = await self._direct_voice_transcript(event, source)
-                    if direct_transcript is not None:
-                        return direct_transcript
                 _agent_result = await self._handle_message_with_agent(event, source, _quick_key, _run_generation)
             except TurnLeaseTimeoutError as exc:
                 # A rejected message, not a completed turn: return before the /goal judge so it
