@@ -680,6 +680,11 @@ class GatewayBusySessionMixin:
                 return False
             self._queue_or_replace_pending_event(session_key, event)
             return True
+        if not self._external_drain_active:
+            direct_transcript = await self._direct_voice_transcript(event, event.source)
+            if direct_transcript is not None:
+                await self._send_busy_reply(event, adapter, direct_transcript)
+                return True
         if (
             event.message_type == MessageType.TEXT
             and self._effective_busy_text_mode(event.source) == "queue"
