@@ -1393,6 +1393,10 @@ class GatewayInboundMixin:
 
         try:
             try:
+                if not is_internal:
+                    direct_transcript = await self._direct_voice_transcript(event, source)
+                    if direct_transcript is not None:
+                        return direct_transcript
                 _agent_result = await self._handle_message_with_agent(event, source, _quick_key, _run_generation)
             except TurnLeaseTimeoutError as exc:
                 # A rejected message, not a completed turn: return before the /goal judge so it
@@ -1539,6 +1543,48 @@ class GatewayInboundMixin:
                 await adapter.send(source.chat_id, t("gateway.voice.transcript_echo_short", text=tx), metadata=metadata)
             except Exception as echo_exc:
                 logger.debug("%s echo failed (non-fatal): %s", log_context, echo_exc)
+
+    async def _direct_voice_transcript(self, event: MessageEvent, source: SessionSource) -> Optional[str]:
+        # Keep ordinary dictated commands and questions on the agent path. This
+        # shortcut is for explicit requests attached to audio in private chat.
+        if source.chat_type not in {"dm", "private"} or not event.media_urls:
+            return None
+        request = re.sub(r"\s+", " ", (event.text or "").lower()).strip().rstrip(".?!")
+        if not re.fullmatch(
+            r"(?:please )?(?:what (?:did|does) (?:this|that|the)(?: attached)? "
+            r"(?:voice note|voice message|audio(?: file)?|recording) say|"
+            r"transcribe (?:this|that|the)(?: attached)? "
+            r"(?:voice note|voice message|audio(?: file)?|recording|speech(?: you received)?))",
+            request,
+        ):
+            return None
+        from gateway.run import _async_profile_runtime_scope, _event_media_is_audio
+        from hermes_cli.config import load_config
+
+        if not all(_event_media_is_audio(event, i) for i in range(len(event.media_urls))):
+            return None
+
+        async def transcribe() -> Optional[str]:
+            if load_config().get("direct_voice_transcripts") is not True:
+                return None
+            if not getattr(self.config, "stt_enabled", True):
+                return None
+            from tools.transcription_tools import transcribe_audio_local_fallback
+
+            rehome_inbound_media(event)
+            transcripts = []
+            for path in dict.fromkeys(event.media_urls):
+                result = await asyncio.to_thread(transcribe_audio_local_fallback, path)
+                transcript = (result.get("transcript") or "").strip() if result.get("success") else ""
+                if not transcript:
+                    return "I couldn’t transcribe the attached audio."
+                transcripts.append(transcript)
+            return "\n\n".join(transcripts)
+
+        if getattr(self.config, "multiplex_profiles", False):
+            async with _async_profile_runtime_scope(self._resolve_profile_home_for_source(source)):
+                return await transcribe()
+        return await transcribe()
 
     async def _enrich_inbound_voice(
         self, event: MessageEvent, source: SessionSource, message_text: str, audio_paths: list[str]
@@ -1764,7 +1810,7 @@ class GatewayInboundMixin:
             if message_text is None:
                 return None
         if video_paths:
-            frames, video_evidence = await self._collect_inbound_video_evidence(video_paths)
+            frames, video_evidence = await self._collect_inbound_video_evidence(source, video_paths)
             if image_paths or frames:
                 message_text = await self._enrich_inbound_images(
                     source, session_key, message_text, [*image_paths, *frames],
@@ -1775,10 +1821,11 @@ class GatewayInboundMixin:
         # ``@file:`` inside it must never read a local file on the replier's behalf.
         return self._prepend_inbound_reply_context(event, source, message_text)
 
-    async def _collect_inbound_video_evidence(self, video_paths: list[str]) -> tuple[list[str], list[str]]:
+    async def _collect_inbound_video_evidence(self, source: SessionSource, video_paths: list[str]) -> tuple[list[str], list[str]]:
         from hermes_cli.config import load_config
 
-        if load_config().get("video_attachment_evidence") is not True:
+        setting = load_config().get("video_attachment_evidence")
+        if setting is not True and not (setting == "private" and source.chat_type in {"dm", "private"}):
             return [], []
 
         from gateway.inbound_video import extract_video_evidence
