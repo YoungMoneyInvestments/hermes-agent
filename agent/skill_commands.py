@@ -418,7 +418,8 @@ def _scan_skill_md(skill_md: Path, disabled: set, seen_names: set, commands: Dic
     if not skill_matches_platform(frontmatter) or not skill_matches_environment(frontmatter) or not skill_matches_apps(frontmatter):
         return
     name = frontmatter.get('name', skill_md.parent.name)
-    if name in seen_names or name in disabled:
+    from agent.skill_utils import normalize_disabled_skill_name
+    if name in seen_names or normalize_disabled_skill_name(name) in disabled:
         return
     description = frontmatter.get('description', '') or next(
         (line.strip()[:80] for line in body.strip().split('\n') if line.strip() and not line.strip().startswith('#')),
@@ -635,6 +636,8 @@ def _load_skill_blocks(
     disabled go to ``disabled`` (or ``missing`` when *disabled_as_missing*).
     Canonical names in *already_loaded* (e.g. skills.auto_load) count as resolved
     but render no block, so one skill never lands in the prompt twice."""
+    from agent.skill_utils import normalize_disabled_skill_name
+
     loaded_names: list[str] = []
     missing: list[str] = []
     disabled: list[str] = []
@@ -649,7 +652,10 @@ def _load_skill_blocks(
             missing.append(missing_label(identifier))
             continue
         skill_name = loaded[2]
-        if disabled_names and (skill_name in disabled_names or identifier in disabled_names):
+        if disabled_names and (
+            normalize_disabled_skill_name(skill_name or "") in disabled_names
+            or normalize_disabled_skill_name(identifier) in disabled_names
+        ):
             if disabled_as_missing:
                 missing.append(identifier)
             else:

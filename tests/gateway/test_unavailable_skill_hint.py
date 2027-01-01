@@ -14,8 +14,8 @@ These tests pin the fixed behavior:
 * Slug is derived from the frontmatter ``name:`` (exactly matching
   :func:`agent.skill_commands.scan_skill_commands`), so the slug differs
   from the directory name when the declared name is multi-word.
-* ``disabled`` membership is checked by the declared name, because that
-  is what :func:`hermes_cli.skills_config.save_disabled_skills` stores.
+* ``disabled`` membership is checked by the declared name, with case folding,
+  independently of the skill directory name.
 """
 from __future__ import annotations
 
@@ -48,8 +48,9 @@ def _write_skill(skills_dir: Path, rel: str, frontmatter_name: str) -> Path:
     return skill_md
 
 
+@pytest.mark.parametrize("disabled_name", ["Stable Diffusion Image Generation", "stable diffusion image generation"])
 def test_frontmatter_slug_matched_even_when_dir_name_differs(
-    tmp_skills: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_skills: Path, disabled_name: str
 ) -> None:
     """Directory ``stable-diffusion`` + frontmatter ``Stable Diffusion Image Generation``.
 
@@ -61,19 +62,10 @@ def test_frontmatter_slug_matched_even_when_dir_name_differs(
 
     _write_skill(tmp_skills, "mlops/stable-diffusion", "Stable Diffusion Image Generation")
 
-    # Config disables by declared name (matches what `hermes skills config` writes).
-    monkeypatch.setattr(
-        "gateway.run._get_disabled_skill_names",
-        lambda: {"Stable Diffusion Image Generation"},
-        raising=False,
+    (tmp_skills.parent / "config.yaml").write_text(
+        f"skills:\n  disabled:\n    - {disabled_name}\n", encoding="utf-8"
     )
-    with patch(
-        "tools.skills_tool._get_disabled_skill_names",
-        return_value={"Stable Diffusion Image Generation"},
-    ), patch(
-        "agent.skill_utils.get_all_skills_dirs",
-        return_value=[tmp_skills],
-    ):
+    with patch("agent.skill_utils.get_all_skills_dirs", return_value=[tmp_skills]):
         msg = gateway_run._check_unavailable_skill("stable-diffusion-image-generation")
 
     assert msg is not None, (

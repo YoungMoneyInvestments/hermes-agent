@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set
 
 from hermes_constants import get_hermes_home
-from agent.skill_utils import get_disabled_skill_names
+from agent.skill_utils import get_disabled_skill_names, normalize_disabled_skill_name
 from tools import skill_usage
 from utils import atomic_json_write
 
@@ -847,7 +847,7 @@ def _render_candidate_list() -> str:
     disabled = get_disabled_skill_names()
     rows = [
         r for r in skill_usage.curated_report()
-        if not skill_usage.is_bundled(r["name"]) and r["name"] not in disabled
+        if not skill_usage.is_bundled(r["name"]) and normalize_disabled_skill_name(r["name"]) not in disabled
     ]
     if not rows:
         return "No agent-created skills to review."

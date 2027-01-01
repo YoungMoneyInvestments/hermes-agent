@@ -149,6 +149,7 @@ def _disable_unselected_skills(profile_dir: Path, keep: List[str]) -> int:
     active by default); the builder's skill step has "replace" semantics. Hub skills are
     installed separately via subprocess and are active on install."""
     from hermes_cli.config import load_config
+    from agent.skill_utils import normalize_disabled_skill_name
     from hermes_cli.skills_config import get_disabled_skills, save_disabled_skills
     keep_set = {s.strip() for s in keep if s and s.strip()}
     with _hermes_home_scope(profile_dir), _CONFIG_MUTATION_LOCK:  # RMW span
@@ -159,8 +160,9 @@ def _disable_unselected_skills(profile_dir: Path, keep: List[str]) -> int:
         disabled = get_disabled_skills(cfg)
         newly = 0
         for name in installed:
-            if name not in keep_set and name not in disabled:
-                disabled.add(name)
+            disabled_name = normalize_disabled_skill_name(name)
+            if name not in keep_set and disabled_name not in disabled:
+                disabled.add(disabled_name)
                 newly += 1
         if newly:
             save_disabled_skills(cfg, disabled)

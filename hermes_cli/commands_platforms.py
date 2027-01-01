@@ -197,7 +197,7 @@ def _iter_gateway_skills(platform: str):
 
     from agent.skill_commands import get_skill_commands
     from agent.skill_utils import (
-        get_disabled_skill_names, get_external_skills_dirs, get_project_skills_dirs)
+        get_disabled_skill_names, get_external_skills_dirs, get_project_skills_dirs, normalize_disabled_skill_name)
     from tools.skills_tool import SKILLS_DIR
 
     try:
@@ -225,7 +225,7 @@ def _iter_gateway_skills(platform: str):
         if sp.is_relative_to(hub_dir):
             continue
         root = next((r for r in roots if sp.is_relative_to(r)), None)
-        if root is None or info.get("name", "") in disabled:
+        if root is None or normalize_disabled_skill_name(info.get("name", "")) in disabled:
             continue
         yield cmd_key, info, sp.parent.relative_to(root).parts
 
