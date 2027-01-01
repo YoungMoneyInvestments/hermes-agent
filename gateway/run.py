@@ -2834,7 +2834,7 @@ def _check_unavailable_skill(command_name: str) -> str | None:
     normalized = command_name.lower().replace("_", "-")
     try:
         from tools.skills_tool import _get_disabled_skill_names
-        from agent.skill_utils import get_all_skills_dirs, is_excluded_skill_path
+        from agent.skill_utils import get_all_skills_dirs, is_excluded_skill_path, normalize_disabled_skill_name
         disabled = _get_disabled_skill_names()
 
         for skills_dir in get_all_skills_dirs():
@@ -2847,7 +2847,7 @@ def _check_unavailable_skill(command_name: str) -> str | None:
                 if not slug or not declared_name:
                     continue
                 # disabled is keyed by the declared frontmatter name (what skills.disabled stores).
-                if slug == normalized and declared_name in disabled:
+                if slug == normalized and normalize_disabled_skill_name(declared_name) in disabled:
                     return t("gateway.skills.disabled", name=command_name)
 
         # Check optional skills (shipped with repo but not installed)

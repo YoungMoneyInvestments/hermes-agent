@@ -86,3 +86,41 @@ def test_configure_toggle_is_what_the_runtime_resolver_and_describe_see(profile_
     assert not any("disabled" in entry for entry in on_disk.values())
     assert enabled_mcp_server_names({"mcp_servers": on_disk}) == {"keep", "legacy"}
     assert _described() == {"keep": True, "drop": False, "legacy": True}
+
+
+
+def test_bots_disabled_skill_matches_runtime_regardless_of_case(profile_dir):
+    import json
+
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+    from tools.skills_tool import _find_all_skills, skill_view
+
+    name = "example-skill"
+    skill_dir = profile_dir / "skills" / name
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: example-skill\ndescription: Test fixture\n---\n# Example\n",
+        encoding="utf-8",
+    )
+    (profile_dir / "config.yaml").write_text(
+        yaml.safe_dump({"skills": {"disabled": ["Example-Skill"]}}),
+        encoding="utf-8",
+    )
+
+    def check(enabled):
+        assert _call("profiles.describe", {})["skills"] == [{"name": name, "enabled": enabled}]
+        token = set_hermes_home_override(profile_dir)
+        try:
+            assert (name in {skill["name"] for skill in _find_all_skills()}) is enabled
+            result = json.loads(skill_view(name, preprocess=False))
+            assert result["success"] is enabled
+            if not enabled:
+                assert "is disabled" in result["error"]
+        finally:
+            reset_hermes_home_override(token)
+
+    check(False)
+    _call("profiles.configure", {"disabled_skills": []})
+    check(True)
+    _call("profiles.configure", {"disabled_skills": [" EXAMPLE-SKILL "]})
+    check(False)

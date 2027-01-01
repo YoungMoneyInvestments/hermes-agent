@@ -1223,13 +1223,14 @@ class GatewayInboundMixin:
                 # disabled list at scan time (process-global cache across platforms), and
                 # split_stacked_skill_commands() only checks each extra token is a KNOWN skill.
                 from agent.skill_utils import get_disabled_skill_names as _get_plat_disabled
+                from agent.skill_utils import normalize_disabled_skill_name
                 _plat_disabled = _get_plat_disabled(platform=_plat)
-                if _skill_name and _skill_name in _plat_disabled:
+                if _skill_name and normalize_disabled_skill_name(_skill_name) in _plat_disabled:
                     return t("gateway.skills.disabled_for_platform", name=_skill_name, platform=_plat)
                 _disabled_extra = [
                     skill_cmds.get(k, {}).get("name", "")
                     for k in extra_keys
-                    if skill_cmds.get(k, {}).get("name", "") in _plat_disabled
+                    if normalize_disabled_skill_name(skill_cmds.get(k, {}).get("name", "")) in _plat_disabled
                 ]
                 if _disabled_extra:
                     return t("gateway.skills.stacked_disabled", names=", ".join(_disabled_extra), platform=_plat)

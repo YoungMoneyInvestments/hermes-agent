@@ -303,11 +303,23 @@ def get_disabled_skill_names(platform: str | None = None) -> Set[str]:
         return set()
     from gateway.session_context import get_session_env
     resolved_platform = platform or os.getenv("HERMES_PLATFORM") or get_session_env("HERMES_SESSION_PLATFORM")
-    disabled = _normalize_string_set(skills_cfg.get("disabled"))
-    platform_disabled = (skills_cfg.get("platform_disabled") or {}).get(resolved_platform) if resolved_platform else None
-    if platform_disabled is not None:
-        disabled |= _normalize_string_set(platform_disabled)
-    return disabled - ESSENTIAL_SKILLS
+    return disabled_skill_names_from_config(skills_cfg, resolved_platform)
+
+
+def normalize_disabled_skill_name(name: str) -> str:
+    """Canonical identity for disabled-skill comparisons."""
+    return name.strip().lower()
+
+
+def disabled_skill_names_from_config(skills_cfg, platform: str | None = None) -> Set[str]:
+    """Read the global and platform disabled lists with the same name matching."""
+    if not isinstance(skills_cfg, dict):
+        return set()
+    names = _normalize_string_set(skills_cfg.get("disabled"))
+    overrides = skills_cfg.get("platform_disabled")
+    if platform and isinstance(overrides, dict):
+        names.update(_normalize_string_set(overrides.get(platform)))
+    return {normalize_disabled_skill_name(name) for name in names} - ESSENTIAL_SKILLS
 
 
 def parse_config_string_list(value) -> List[str]:
@@ -700,7 +712,7 @@ def discover_all_skill_config_vars() -> List[Dict[str, Any]]:
             except Exception:
                 continue
             skill_name = str(frontmatter.get("name") or skill_file.parent.name)
-            if skill_name in disabled or not skill_matches_platform(frontmatter):
+            if normalize_disabled_skill_name(skill_name) in disabled or not skill_matches_platform(frontmatter):
                 continue
             for var in extract_skill_config_vars(frontmatter):
                 if var["key"] not in all_vars:

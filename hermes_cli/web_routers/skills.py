@@ -343,6 +343,7 @@ async def scan_skill_hub(identifier: str = "", profile: Optional[str] = None):
 @router.get("/api/skills")
 async def get_skills(profile: Optional[str] = None):
     from tools.skills_tool import _find_all_skills
+    from agent.skill_utils import normalize_disabled_skill_name
     from hermes_cli.skills_config import get_disabled_skills
     from tools.skill_usage import (
         _external_skill_names, _read_bundled_names, _read_hub_installed_names, activity_count, load_usage)
@@ -364,7 +365,7 @@ async def get_skills(profile: Optional[str] = None):
             hub_names = _read_hub_installed_names()
             external_names = _external_skill_names() - bundled_names - hub_names
         for s in skills:
-            s["enabled"] = s["name"] not in disabled
+            s["enabled"] = normalize_disabled_skill_name(s["name"]) not in disabled
             s["usage"] = activity_count(usage.get(s["name"], {}))
             s["provenance"] = (
                 "hub" if s["name"] in hub_names
@@ -378,16 +379,18 @@ async def get_skills(profile: Optional[str] = None):
 
 @router.put("/api/skills/toggle")
 async def toggle_skill(body: SkillToggle, profile: Optional[str] = None):
+    from agent.skill_utils import normalize_disabled_skill_name
     from hermes_cli.skills_config import get_disabled_skills, save_disabled_skills
 
     def _run():
         with config_write_scope(body.profile or profile):
             config = load_config()
             disabled = get_disabled_skills(config)
+            name = normalize_disabled_skill_name(body.name)
             if body.enabled:
-                disabled.discard(body.name)
+                disabled.discard(name)
             else:
-                disabled.add(body.name)
+                disabled.add(name)
             save_disabled_skills(config, disabled)
         return {"ok": True, "name": body.name, "enabled": body.enabled}
 

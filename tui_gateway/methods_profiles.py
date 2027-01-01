@@ -350,14 +350,14 @@ def _(rid, params: dict) -> dict:
     if err is not None:
         return err
     with _hermes_home_scope(profile_dir):
-        from agent.skill_utils import iter_skill_index_files
+        from agent.skill_utils import iter_skill_index_files, normalize_disabled_skill_name
         from hermes_cli.config import load_config
         from hermes_cli.skills_config import get_disabled_skills
         cfg = load_config() or {}
-        disabled = {s.lower() for s in get_disabled_skills(cfg)}
+        disabled = get_disabled_skills(cfg)
         skills_root = profile_dir / "skills"
         installed = [
-            {"name": md.parent.name, "enabled": md.parent.name.lower() not in disabled}
+            {"name": md.parent.name, "enabled": normalize_disabled_skill_name(md.parent.name) not in disabled}
             for md in (iter_skill_index_files(skills_root, "SKILL.md") if skills_root.is_dir() else ())]
         toolsets_out, pinned_set = _describe_toolsets(cfg)
         soul_path = profile_dir / "SOUL.md"
