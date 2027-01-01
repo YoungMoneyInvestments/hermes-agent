@@ -58,5 +58,5 @@ with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
             client.connect(address)
 print("PASS loopback, staged Unix socket and denied outward TCP")
 '
-isolated "$node" "$fixture_dir/bots-native.mjs" "$repo" "$stage" "$python"
+isolated /usr/bin/env DEBUG=pw:browser "$node" "$fixture_dir/bots-native.mjs" "$repo" "$stage" "$python"
 verify_candidate

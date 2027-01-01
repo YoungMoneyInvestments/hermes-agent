@@ -35,6 +35,12 @@ writeFileSync(bootstrap, `const { app } = require('electron/main')
 for (const [name, directory] of Object.entries(${JSON.stringify(electronPaths)})) {
   app.setPath(name, directory)
 }
+app.on('render-process-gone', (_event, _contents, { reason, exitCode }) => {
+  console.error('[fixture] renderer exit:', reason, exitCode)
+})
+app.on('child-process-gone', (_event, { type, reason, exitCode }) => {
+  console.error('[fixture] child exit:', type, reason, exitCode)
+})
 `)
 
 function writeJson(name, value) {
@@ -101,7 +107,9 @@ const betaFile = path.join(env.HERMES_HOME, 'profiles', 'beta', 'config.yaml')
 const electron = require('electron')
 const app = await _electron.launch({
   executablePath: electron,
-  args: ['--require', bootstrap, '--lang=en-US', '--mute-audio', desktop],
+  // Match Hermes' own Core E2E launch flags. The disposable environment
+  // still runs inside the independently tested outer host sandbox.
+  args: ['--require', bootstrap, '--lang=en-US', '--mute-audio', '--disable-gpu', '--no-sandbox', desktop],
   env,
   cwd: desktop,
   timeout: 60_000,
