@@ -11,7 +11,8 @@ verify_candidate() {
   [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]
 }
 verify_candidate
-stage="$(mktemp -d "${RUNNER_TEMP:?}/gap551-native.XXXXXXXX")"
+# Chromium's native singleton socket must fit in Darwin's sockaddr_un.
+stage="$(mktemp -d /private/tmp/gap551-native.XXXXXXXX)"
 stage="$(cd "$stage" && pwd -P)"
 mkdir -p "$stage/home" "$stage/tmp"
 cat > "$stage/gap551.sb" <<'SBPL'
@@ -21,6 +22,9 @@ cat > "$stage/gap551.sb" <<'SBPL'
 (allow network-bind (local tcp "localhost:*"))
 (allow network-inbound (local tcp "localhost:*"))
 (allow network-outbound (remote tcp "localhost:*"))
+(allow network-bind (local unix-socket (subpath (param "STAGE"))))
+(allow network-inbound (local unix-socket (subpath (param "STAGE"))))
+(allow network-outbound (remote unix-socket (subpath (param "STAGE"))))
 (deny file-write*)
 (allow file-write* (subpath (param "STAGE")) (literal "/dev/null"))
 (deny file-write* (regex #"/[.]env$" #"/[.]op[.]env$"))
@@ -34,7 +38,7 @@ isolated() {
 # Prove the exact Seatbelt policy before starting Electron. TEST-NET should be
 # refused immediately by the sandbox rather than making a TCP request.
 isolated "$python" -B -c '
-import errno, socket
+import errno, os, socket, tempfile
 with socket.socket() as server:
     server.bind(("127.0.0.1", 0))
     server.listen()
@@ -44,7 +48,15 @@ with socket.socket() as outside:
     outside.settimeout(2)
     status = outside.connect_ex(("192.0.2.1", 9))
     assert status in {errno.EACCES, errno.EPERM}, status
-print("PASS loopback works and outward socket is refused")
+with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+    address = os.path.join(directory, "SingletonSocket")
+    assert len(os.fsencode(address)) < 104, address
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(address)
+        server.listen()
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(address)
+print("PASS loopback, staged Unix socket and denied outward TCP")
 '
 isolated "$node" "$fixture_dir/bots-native.mjs" "$repo" "$stage" "$python"
 verify_candidate

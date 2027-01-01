@@ -61,7 +61,7 @@ exec "$GAP551_REAL_PYTHON" "$@"
 
 const env = {
   PATH: `${bin}:${path.dirname(python)}:/usr/bin:/bin:/usr/sbin:/sbin`,
-  HOME: home, USERPROFILE: home, TMPDIR: temp, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
+  HOME: home, USERPROFILE: home, TMPDIR: temp, MAC_CHROMIUM_TMPDIR: temp, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
   HERMES_HOME: path.join(home, '.hermes'),
   HERMES_DESKTOP_HERMES_ROOT: repository,
   HERMES_DESKTOP_PYTHON: pythonInvoker,

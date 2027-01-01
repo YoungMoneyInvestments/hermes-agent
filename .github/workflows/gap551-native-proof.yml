@@ -49,7 +49,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 7ebd904852c2ffd069a88a15ffd5ab238a9d4f4a
           npm ci
-          npm run build --workspace=apps/desktop
+          # Stamp the built package with its source rather than the proof ref.
+          env -u GITHUB_SHA -u GITHUB_REF_NAME -u GITHUB_HEAD_REF npm run build --workspace=apps/desktop
       - name: Run a silent real Desktop Bots round trip
         shell: bash
         env:
