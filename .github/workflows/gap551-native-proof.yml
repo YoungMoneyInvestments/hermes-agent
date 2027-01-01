@@ -1,0 +1,57 @@
+# Proposal only. Place only this workflow and its fixture files on an authorized
+# orphan proof branch in the public fork. Do not attach to the frozen candidate branch.
+name: Hermes GAP-551 native macOS acceptance
+on:
+  push:
+    branches: ['proof/gap551-native-macos']
+    paths:
+      - '.github/workflows/gap551-native-proof.yml'
+      - 'ci/gap551-native/bots-native.mjs'
+      - 'ci/gap551-native/profile_fixture.py'
+      - 'ci/gap551-native/run-macos.sh'
+permissions:
+  contents: read
+jobs:
+  native-bots:
+    if: github.repository == 'YoungMoneyInvestments/hermes-agent' && github.ref == 'refs/heads/proof/gap551-native-macos'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Check out the fixture
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          # Use the same pin as the immutable candidate's upstream core lane.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: fixture
+      - name: Check out frozen public Hermes candidate
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          repository: YoungMoneyInvestments/hermes-agent
+          ref: 7ebd904852c2ffd069a88a15ffd5ab238a9d4f4a
+          persist-credentials: false
+          path: candidate
+      - name: Install the candidate's locked toolchain
+        id: pm
+        uses: ./candidate/.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+          cache: 'false'
+          cache-python: 'false'
+          cache-node: 'false'
+          archive-inputs: 'false'
+      - name: Prepare unbundled Desktop
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 7ebd904852c2ffd069a88a15ffd5ab238a9d4f4a
+          npm ci
+          npm run build --workspace=apps/desktop
+      - name: Run a silent real Desktop Bots round trip
+        shell: bash
+        env:
+          PM_PYTHON: ${{ steps.pm.outputs.python-path }}
+        run: /bin/bash fixture/ci/gap551-native/run-macos.sh "$GITHUB_WORKSPACE/candidate" "$PM_PYTHON"
