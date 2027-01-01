@@ -6,7 +6,11 @@ repo="$(cd "$1" && pwd -P)"
 python="$2"
 node="$(command -v node)"
 [[ -x "$python" && -x "$node" && -x /usr/bin/sandbox-exec ]]
-git -C "$repo" diff --exit-code
+verify_candidate() {
+  [[ "$(git -C "$repo" rev-parse HEAD)" == 7ebd904852c2ffd069a88a15ffd5ab238a9d4f4a ]]
+  [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]
+}
+verify_candidate
 stage="$(mktemp -d "${RUNNER_TEMP:?}/gap551-native.XXXXXXXX")"
 stage="$(cd "$stage" && pwd -P)"
 mkdir -p "$stage/home" "$stage/tmp"
@@ -43,4 +47,4 @@ with socket.socket() as outside:
 print("PASS loopback works and outward socket is refused")
 '
 isolated "$node" "$fixture_dir/bots-native.mjs" "$repo" "$stage" "$python"
-git -C "$repo" diff --exit-code
+verify_candidate

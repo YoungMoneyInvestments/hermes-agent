@@ -13,12 +13,9 @@ const python = path.resolve(pythonArg)  // Preserve the virtualenv launcher.
 const desktop = path.join(repository, 'apps', 'desktop')
 const require = createRequire(path.join(desktop, 'package.json'))
 const { _electron, expect } = require('@playwright/test')
-const sourceSha = '7ebd904852c2ffd069a88a15ffd5ab238a9d4f4a'
 const skill = 'example-skill'
 assert.equal(process.platform, 'darwin', 'this check needs the hosted macOS GUI')
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'this fixture is scoped to the disposable GitHub runner')
-assert.equal(execFileSync('/usr/bin/git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim(), sourceSha)
-assert.equal(execFileSync('/usr/bin/git', ['status', '--porcelain', '--untracked-files=no'], { cwd: repository, encoding: 'utf8' }).trim(), '')
 
 const home = path.join(stage, 'home')
 const userData = path.join(stage, 'user-data')
@@ -26,7 +23,19 @@ const temp = path.join(stage, 'tmp')
 const bin = path.join(stage, 'bin')
 const pythonInvoker = path.join(bin, 'candidate-python')
 const backendProof = path.join(stage, 'backend-starts')
-for (const directory of [home, userData, temp, bin]) mkdirSync(directory, { recursive: true })
+const appData = path.join(stage, 'app-data')
+const sessionData = path.join(stage, 'session-data')
+const electronPaths = { home, appData, userData, sessionData, temp }
+for (const directory of [...Object.values(electronPaths), bin]) mkdirSync(directory, { recursive: true })
+
+// Hermes reads userData during module evaluation. Electron's native loader
+// applies this preload before it loads the candidate's unchanged package.
+const bootstrap = path.join(stage, 'scratch-paths.cjs')
+writeFileSync(bootstrap, `const { app } = require('electron/main')
+for (const [name, directory] of Object.entries(${JSON.stringify(electronPaths)})) {
+  app.setPath(name, directory)
+}
+`)
 
 function writeJson(name, value) {
   writeFileSync(path.join(userData, name), JSON.stringify(value))
@@ -36,13 +45,14 @@ writeJson('window-state.json', { x: 0, y: 0, width: 1100, height: 770, isMaximiz
 writeJson('zoom-state.json', { zoomLevel: 0 })
 writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
 
-// Record the real main-process child invocation before exec hands it to the
-// pinned Python. The wrapper does not replace or mock any gateway operation.
+// Probe the real child using the same interpreter and environment, then
+// exec unchanged. Desktop intentionally uses a separate workspace cwd.
 writeFileSync(pythonInvoker, `#!/bin/sh
 set -eu
 for arg do
   if [ "$arg" = serve ]; then
-    printf '%s\\n' "$PWD" >> "$GAP551_BACKEND_PROOF"
+    [ "$#" -ge 2 ] && [ "$1" = -m ] && [ "$2" = hermes_cli.main ] || exit 65
+    "$GAP551_REAL_PYTHON" -B -c 'import importlib.util; spec = importlib.util.find_spec("hermes_cli"); assert spec and spec.origin; print(spec.origin)' >> "$GAP551_BACKEND_PROOF"
     break
   fi
 done
@@ -91,7 +101,7 @@ const betaFile = path.join(env.HERMES_HOME, 'profiles', 'beta', 'config.yaml')
 const electron = require('electron')
 const app = await _electron.launch({
   executablePath: electron,
-  args: [desktop, '--lang=en-US', '--mute-audio'],
+  args: ['--require', bootstrap, '--lang=en-US', '--mute-audio', desktop],
   env,
   cwd: desktop,
   timeout: 60_000,
@@ -107,6 +117,7 @@ try {
       muteSwitch: app.commandLine.hasSwitch('mute-audio'),
       packaged: app.isPackaged,
       userData: app.getPath('userData'),
+      sessionData: app.getPath('sessionData'),
       appPath: app.getAppPath(),
       windows: windows.length,
       mutedWindows: windows.filter(window => window.webContents.isAudioMuted()).length,
@@ -115,6 +126,7 @@ try {
   assert.equal(isolation.muteSwitch, true)
   assert.equal(isolation.packaged, false)
   assert.equal(realpathSync(isolation.userData), userData)
+  assert.equal(realpathSync(isolation.sessionData), sessionData)
   assert.equal(realpathSync(isolation.appPath), desktop)
   assert.ok(isolation.windows > 0 && isolation.mutedWindows === isolation.windows)
 
@@ -125,9 +137,10 @@ try {
   for (const name of ['alpha', 'beta']) {
     await expect(roster.locator(`[data-roster-key="local::${name}"]`)).toBeVisible({ timeout: 60_000 })
   }
-  const backendRoots = readFileSync(backendProof, 'utf8').trim().split('\n').map(root => realpathSync(root))
-  assert.ok(backendRoots.length > 0 && backendRoots.every(root => root === repository),
-    'Desktop did not exec real hermes serve from the candidate checkout')
+  const candidatePackage = realpathSync(path.join(repository, 'hermes_cli', '__init__.py'))
+  const backendOrigins = readFileSync(backendProof, 'utf8').trim().split('\n').filter(Boolean)
+  assert.ok(backendOrigins.length > 0 && backendOrigins.every(origin => realpathSync(origin) === candidatePackage),
+    'Desktop did not exec real hermes serve with the candidate import root')
   const betaBefore = readFileSync(betaFile)
 
   async function openEditor(profile) {
